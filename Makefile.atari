@@ -1,0 +1,83 @@
+# Caprice32 for ARAnyM, Falcon/CT60 and FireBee (MiNT SDL 1.2 cross build)
+#
+#   make -f Makefile.atari          both programs + dist folder
+#   make -f Makefile.atari 020      CAP32.PRG only
+#   make -f Makefile.atari v4e      CAP32V4E.PRG only
+#   make -f Makefile.atari clean
+#
+# CAP32.PRG     68020-60 code with FPU (ARAnyM, Falcon + CT60, TT)
+# CAP32V4E.PRG  ColdFire V4e code (FireBee)
+#
+# SDL comes from the upstream SDL-1.2 build in ~/Develop/atari-mint-sdl
+# (build-sdl.sh m68020-60 / m5475): its GEM driver passes AES messages to
+# the program (SDL_AtariGem_SetMessageHook), which the menu bar needs.
+# Another build can be named with SDL_PREFIX=<dir holding m68020-60/ and
+# m5475/>; with the toolchain's own SDL the program still runs, only
+# without a menu bar.
+#
+# The original makefile / makefile.unix stay untouched; copies of the
+# unchanged sources are in orig/.
+
+CROSS   = /opt/cross-mint/bin/m68k-atari-mint-
+CXX     = $(CROSS)g++
+CC      = $(CROSS)gcc
+SYSROOT = /opt/cross-mint/m68k-atari-mint/sys-root/usr
+
+SDL_PREFIX ?= $(HOME)/Develop/atari-mint-sdl/sdl-install
+
+CPU_020 = -m68020-60
+CPU_v4e = -mcpu=5475
+DIR_020 = m68020-60
+DIR_v4e = m5475
+
+CXXFLAGS = -O2 -fomit-frame-pointer -fpermissive -w \
+           -I$(SYSROOT)/include/SDL -DNO_OPENGL $(EXTRA)
+
+# font.c, rom_mods.c, atari.c and atari_vkbd.c are included by cap32.cpp
+SRCS = cap32.cpp crtc.c fdc.c psg.c tape.c video.cpp z80.c
+objs = $(patsubst %,build/$(1)/%.o,$(basename $(SRCS))) build/$(1)/atari_ikbd.o
+
+DIST = dist
+
+all: 020 v4e
+020: $(DIST)/CAP32.PRG files
+v4e: $(DIST)/CAP32V4E.PRG files
+
+# compile rules per CPU; the SDL include of that CPU comes first
+define target
+build/$(1)/%.o: %.c cap32.h z80.h crtc.h tape.h
+	@mkdir -p build/$(1)
+	$$(CXX) -x c++ $$(CPU_$(1)) -I$$(SDL_PREFIX)/$$(DIR_$(1))/include/SDL $$(CXXFLAGS) -c $$< -o $$@
+
+build/$(1)/%.o: %.cpp cap32.h z80.h crtc.h tape.h video.h
+	@mkdir -p build/$(1)
+	$$(CXX) $$(CPU_$(1)) -I$$(SDL_PREFIX)/$$(DIR_$(1))/include/SDL $$(CXXFLAGS) -c $$< -o $$@
+
+build/$(1)/%.o: %.S
+	@mkdir -p build/$(1)
+	$$(CC) $$(CPU_$(1)) -c $$< -o $$@
+
+build/$(1)/cap32.o: font.c rom_mods.c atari.c atari_vkbd.c atari_drop.c
+endef
+$(eval $(call target,020))
+$(eval $(call target,v4e))
+
+$(DIST)/CAP32.PRG: $(call objs,020)
+	@mkdir -p $(DIST)
+	$(CXX) $(CPU_020) -s -o $@ $^ -L$(SDL_PREFIX)/$(DIR_020)/lib -lSDL -lcflib -lgem -lz -lm
+
+$(DIST)/CAP32V4E.PRG: $(call objs,v4e)
+	@mkdir -p $(DIST)
+	$(CXX) $(CPU_v4e) -s -o $@ $^ -L$(SDL_PREFIX)/$(DIR_v4e)/lib -lSDL -lcflib -lgem -lz -lm
+
+# the user manual is kept in atari/README.TXT ("clean" removes dist)
+files: atari/cap32.cfg atari/README.TXT
+	@mkdir -p $(DIST)/ROM $(DIST)/DISK $(DIST)/SNAP $(DIST)/TAPE
+	cp rom/*.rom $(DIST)/ROM/
+	cp atari/cap32.cfg $(DIST)/CAP32.CFG
+	cp -p atari/README.TXT $(DIST)/README.TXT
+
+clean:
+	rm -rf build dist
+
+.PHONY: all 020 v4e files clean

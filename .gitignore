@@ -1,0 +1,13 @@
+.DS_Store
+
+# build output (make -f Makefile.atari)
+build/
+dist/
+
+# Amstrad ROMs and games: not ours to publish
+*.rom
+disks/
+
+# emulator test output
+test/.hatari-home/
+test/shots/

@@ -1,0 +1,4 @@
+sleep 25
+shot a
+sleep 20
+shot b
