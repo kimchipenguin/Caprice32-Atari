@@ -860,6 +860,8 @@ static void atari_video_reset (void)
 
 static char atari_last_dir[_MAX_PATH + 1];  // DOS form, without a backslash at the end
 
+static void dhst_add (const char *file); // atari_drop.c
+
 static void atari_open_file (void)
 {
    char path[_MAX_PATH + 16], name[64] = "", full[_MAX_PATH + 80], *p;
@@ -936,6 +938,7 @@ static void atari_open_file (void)
    char msg[40];
    const char *what = media_load(full);
    if (what) {
+      dhst_add(full);
       snprintf(msg, sizeof(msg), "%s: %.24s", what, name);
    } else {
       snprintf(msg, sizeof(msg), "Cannot load %.24s", name);

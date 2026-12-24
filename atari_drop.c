@@ -188,6 +188,104 @@ static void disk_command (char *cmd)
    }
 }
 
+/* --- Document History protocol ------------------------------------------ */
+
+/* Every file opened goes to the DHST server (Start Me Up and others), whose
+   AES id is in the cookie DHST. It reads the strings from our memory. The
+   server opens a document again by sending VA_START. */
+
+#define DHST_ADD 0xDADD
+
+typedef struct {
+   char *appname, *apppath, *docname, *docpath;
+} t_dhst;
+
+static t_dhst *dhst;
+
+// memory other programs may read (global under MiNT and MagiC)
+static void *global_alloc (long size)
+{
+   long v;
+   void *p;
+
+   if ((Getcookie(0x4D616758L, &v) == C_FOUND) ||  // MagX
+       (Getcookie(0x4D694E54L, &v) == C_FOUND)) {  // MiNT
+      p = (void *)Mxalloc(size, 0x20);
+   } else {
+      p = (void *)Malloc(size);
+   }
+   return ((long)p > 0) ? p : NULL;
+}
+
+// p with the drive and folder in front, DOS style
+static void absolute_path (const char *p, char *out, int size)
+{
+   int n = 0;
+
+   if (!p[0] || (p[1] != ':')) {
+      int drv = Dgetdrv();
+      char dir[_MAX_PATH + 1] = "";
+
+      if ((p[0] != '\\') && (p[0] != '/')) {
+         Dgetpath(dir, drv + 1);
+         if (!dir[0] || (dir[strlen(dir) - 1] != '\\')) {
+            strcat(dir, "\\");
+         }
+      }
+      n = snprintf(out, size, "%c:%s", 'A' + drv, dir);
+   }
+   snprintf(out + n, size - n, "%s", p);
+   for (char *s = out; *s; s++) {
+      if (*s == '/') {
+         *s = '\\';
+      }
+   }
+}
+
+static void dhst_add (const char *file)
+{
+   long server;
+   short msg[8];
+   char path[_MAX_PATH + 1];
+   const char *name;
+
+   if (!atari_aes_available() || (Getcookie(0x44485354L, &server) != C_FOUND)
+         || (server <= 0) || (server == gl_apid)) { // 'DHST'
+      return;
+   }
+   if (!dhst) {
+      char cmd[_MAX_PATH + 1] = "", tail[128];
+
+      dhst = (t_dhst *)global_alloc(sizeof(t_dhst) + 16 + 3 * (_MAX_PATH + 1));
+      if (!dhst) {
+         return;
+      }
+      dhst->appname = (char *)(dhst + 1);
+      dhst->apppath = dhst->appname + 16;
+      dhst->docpath = dhst->apppath + _MAX_PATH + 1;
+      dhst->docname = dhst->docpath + _MAX_PATH + 1;
+      strcpy(dhst->appname, "Caprice32");
+      // the program: from shel_read, else its name in the current folder
+      if (!shel_read(cmd, tail) || !strchr(cmd, '\\') || (strlen(cmd) < 4)) {
+#ifdef __mcoldfire__
+         strcpy(cmd, "CAP32V4E.PRG");
+#else
+         strcpy(cmd, "CAP32.PRG");
+#endif
+      }
+      absolute_path(cmd, dhst->apppath, _MAX_PATH + 1);
+   }
+   absolute_path(file, path, sizeof(path));
+   strcpy(dhst->docpath, path);
+   name = strrchr(path, '\\');
+   strcpy(dhst->docname, name ? name + 1 : path);
+   memset(msg, 0, sizeof(msg));
+   msg[0] = (short)DHST_ADD;
+   msg[1] = gl_apid;
+   *(t_dhst **)(msg + 3) = dhst;
+   appl_write((short)server, 16, msg);
+}
+
 /* --- opening ------------------------------------------------------------ */
 
 // insert a file and start it
@@ -204,6 +302,7 @@ static void atari_start_file (char *name)
       atari_osd("Cannot load this file");
       return;
    }
+   dhst_add(name);
    if (!strcmp(what, "Disk A")) {
       disk_command(cmd);
       atari_auto_type(cmd);

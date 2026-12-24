@@ -66,6 +66,9 @@ in the menu still only inserts the file. The window, VA_START and command line
 parts work under MiNT/MagiC with the GEM video driver; the command line also
 works without it.
 
+Each file opened (menu, drop, VA_START, command line) is reported to a
+Document History server (DHST cookie), which can send it back with VA_START.
+
 ## Port notes
 
 - Big-endian fixes: mode maps and prerender constants in `crtc.c`, 24 bpp output,
