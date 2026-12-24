@@ -2,7 +2,7 @@ Caprice32 4.2.0
 ---------------
 Amstrad CPC emulator
 
-Atari port 0.1 by Mia Jaap
+Atari port 0.3 by Mia Jaap
 
 You'll need the four CPC roms and put them in the ROM
 folder: amsdos.rom, cpc464.rom, cpc664.rom, cpc6128.rom.
@@ -30,5 +30,9 @@ other Atari programs.
 My website: www.mia-jaap.de
 
 Version history:
+0.3 (2026-12-24)
+- on-screen CPC keyboard
+- drag & drop with auto start
+- Document History (DHST) support
 0.1 (2026-11-04)
 - first public release

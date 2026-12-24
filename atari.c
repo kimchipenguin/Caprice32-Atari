@@ -467,7 +467,7 @@ static void atari_set_frameskip (int n)
 #include <support.h>
 #include <signal.h>
 
-#define ATARI_VERSION "0.1"
+#define ATARI_VERSION "0.3"
 
 static int atari_aes_state = -1;  // -1 = not checked, 0 = absent, 1 = present
 
