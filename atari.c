@@ -308,6 +308,10 @@ static dword atari_key_event2 (int sc, bool down)
    if (down) {
       atari_auto_cancel(); // a key stops the auto start
    }
+   if (down && atari_alt && sc == SC_RETURN) { // Alt+Return: window <-> full screen
+      atari_key_held[sc] = CAP32_FULLSCRN;     // done when Return is released
+      return NO_KEY;
+   }
    if (atari_vkbd_key(sc, down)) {
       return NO_KEY;
    }
@@ -467,7 +471,7 @@ static void atari_set_frameskip (int n)
 #include <support.h>
 #include <signal.h>
 
-#define ATARI_VERSION "0.3"
+#define ATARI_VERSION "0.35"
 
 static int atari_aes_state = -1;  // -1 = not checked, 0 = absent, 1 = present
 
@@ -952,8 +956,10 @@ enum {
    M_ROOT, M_BAR, M_ACTIVE, M_T_DESK, M_T_FILE, M_T_OPT, M_SCREEN,
    M_DESKBOX, M_ABOUT, M_DESKSEP, M_ACC1, M_ACC2, M_ACC3, M_ACC4, M_ACC5, M_ACC6,
    M_FILEBOX, M_OPEN, M_FILESEP1, M_TAPE, M_FILESEP2, M_RESET, M_FILESEP3, M_QUIT,
-   M_OPTBOX, M_FULLSCREEN, M_OPTSEP1, M_FPS, M_SPEED, M_JOY, M_KBD, M_OPTSEP2,
+   M_OPTBOX, M_FULLSCREEN, M_OPTSEP1, M_FPS, M_SPEED, M_JOY, M_KBD, M_MSEP, M_MACHINE,
+   M_OPTSEP2,
    M_SKIP0, M_SKIP1, M_SKIP2, M_SKIP3, M_SKIPAUTO,
+   M_MACHBOX, M_464, M_664, M_6128, // submenu, in the order of CPC.model
    M_COUNT
 };
 
@@ -968,6 +974,7 @@ extern "C" void SDL_AtariGem_SetMessageHook(int (*hook)(const short *message))
 #define DESK_W 23
 #define FILE_W 22
 #define OPT_W  22
+#define MACH_W 14
 
 static char s_t_desk[] = " Caprice32 ";
 static char s_t_file[] = " File ";
@@ -978,6 +985,8 @@ static char s_filesep[FILE_W + 1];
 static char s_fullscreen[OPT_W + 1], s_fps[OPT_W + 1], s_speed[OPT_W + 1], s_joy[OPT_W + 1],
    s_kbd[OPT_W + 1];
 static char s_skip[5][OPT_W + 1], s_optsep[OPT_W + 1];
+static char s_machine[OPT_W + 1], s_model[3][MACH_W + 1];
+static bool menu_submenu; // the AES has attached the Machine submenu
 
 static void menu_obj (int i, int next, int head, int tail, int type, int state,
    long spec, int x, int y, int w, int h)
@@ -1034,7 +1043,7 @@ static void menu_build (void)
    menu_title(M_T_DESK, M_T_FILE, s_t_desk, 0);
    menu_title(M_T_FILE, M_T_OPT, s_t_file, file_x);
    menu_title(M_T_OPT, M_ACTIVE, s_t_opt, opt_x);
-   menu_obj(M_SCREEN, M_ROOT, M_DESKBOX, M_OPTBOX, G_IBOX, OS_NORMAL, 0L, 0, 0x0301, 80, 19);
+   menu_obj(M_SCREEN, M_ROOT, M_DESKBOX, M_MACHBOX, G_IBOX, OS_NORMAL, 0L, 0, 0x0301, 80, 19);
 
    menu_obj(M_DESKBOX, M_FILEBOX, M_ABOUT, M_ACC6, G_BOX, OS_NORMAL, 0x00FF1100L, 2, 0, DESK_W, 8);
    menu_item(M_ABOUT, M_DESKSEP, s_about, DESK_W, 0, "About Caprice32...", "");
@@ -1053,20 +1062,28 @@ static void menu_build (void)
    menu_separator(M_FILESEP3, M_QUIT, s_filesep, FILE_W, 5);
    menu_item(M_QUIT, M_FILEBOX, s_quit, FILE_W, 6, "Quit", "^Q");
 
-   menu_obj(M_OPTBOX, M_SCREEN, M_FULLSCREEN, M_SKIPAUTO, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + opt_x, 0, OPT_W, 12);
-   menu_item(M_FULLSCREEN, M_OPTSEP1, s_fullscreen, OPT_W, 0, "Full screen", "F1");
+   menu_obj(M_OPTBOX, M_MACHBOX, M_FULLSCREEN, M_SKIPAUTO, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + opt_x, 0, OPT_W, 14);
+   menu_item(M_FULLSCREEN, M_OPTSEP1, s_fullscreen, OPT_W, 0, "Full screen", "\007Return");
    menu_separator(M_OPTSEP1, M_FPS, s_optsep, OPT_W, 1);
    menu_item(M_FPS, M_SPEED, s_fps, OPT_W, 2, "Show speed", "F10");
    menu_item(M_SPEED, M_JOY, s_speed, OPT_W, 3, "Limit speed", "F9");
    menu_item(M_JOY, M_KBD, s_joy, OPT_W, 4, "Joystick keys", "^F8");
-   menu_item(M_KBD, M_OPTSEP2, s_kbd, OPT_W, 5, "Keyboard", "F3");
-   menu_separator(M_OPTSEP2, M_SKIP0, s_optsep, OPT_W, 6);
-   menu_item(M_SKIP0, M_SKIP1, s_skip[0], OPT_W, 7, "No frameskip", "F2");
-   menu_item(M_SKIP1, M_SKIP2, s_skip[1], OPT_W, 8, "Skip 1 frame", "");
-   menu_item(M_SKIP2, M_SKIP3, s_skip[2], OPT_W, 9, "Skip 2 frames", "");
-   menu_item(M_SKIP3, M_SKIPAUTO, s_skip[3], OPT_W, 10, "Skip 3 frames", "");
-   menu_item(M_SKIPAUTO, M_OPTBOX, s_skip[4], OPT_W, 11, "Auto frameskip", "");
-   menu[M_SKIPAUTO].ob_flags |= OF_LASTOB;
+   menu_item(M_KBD, M_MSEP, s_kbd, OPT_W, 5, "Keyboard", "F3");
+   menu_separator(M_MSEP, M_MACHINE, s_optsep, OPT_W, 6);
+   menu_item(M_MACHINE, M_OPTSEP2, s_machine, OPT_W, 7, "Machine", "");
+   menu_separator(M_OPTSEP2, M_SKIP0, s_optsep, OPT_W, 8);
+   menu_item(M_SKIP0, M_SKIP1, s_skip[0], OPT_W, 9, "No frameskip", "F2");
+   menu_item(M_SKIP1, M_SKIP2, s_skip[1], OPT_W, 10, "Skip 1 frame", "");
+   menu_item(M_SKIP2, M_SKIP3, s_skip[2], OPT_W, 11, "Skip 2 frames", "");
+   menu_item(M_SKIP3, M_SKIPAUTO, s_skip[3], OPT_W, 12, "Skip 3 frames", "");
+   menu_item(M_SKIPAUTO, M_OPTBOX, s_skip[4], OPT_W, 13, "Auto frameskip", "");
+
+   // the submenu lies in the same tree; the AES places it
+   menu_obj(M_MACHBOX, M_SCREEN, M_464, M_6128, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + opt_x, 0, MACH_W, 3);
+   menu_item(M_464, M_664, s_model[0], MACH_W, 0, "CPC 464", "");
+   menu_item(M_664, M_6128, s_model[1], MACH_W, 1, "CPC 664", "");
+   menu_item(M_6128, M_MACHBOX, s_model[2], MACH_W, 2, "CPC 6128", "");
+   menu[M_6128].ob_flags |= OF_LASTOB;
 
    for (i = 0; i < M_COUNT; i++) {
       rsrc_obfix(menu, i);
@@ -1074,6 +1091,18 @@ static void menu_build (void)
    // the bar spans the whole screen
    wind_get(0, WF_CURRXYWH, &x, &y, &w, &h);
    menu[M_ROOT].ob_width = menu[M_BAR].ob_width = menu[M_SCREEN].ob_width = x + w;
+}
+
+// hang the Machine submenu on its entry (AES 3.3 and later)
+static void menu_attach_machine (void)
+{
+   MENU sub;
+
+   memset(&sub, 0, sizeof(sub));
+   sub.mn_tree = menu;
+   sub.mn_menu = M_MACHBOX;
+   sub.mn_item = M_464;
+   menu_submenu = (_AESversion >= 0x330) && menu_attach(ME_ATTACH, menu, M_MACHINE, &sub);
 }
 
 static void menu_reinstall (void)
@@ -1110,7 +1139,7 @@ static int gem_message (const short *message)
 // keep the check marks in step with the settings, which keys change too
 static void menu_update_checks (void)
 {
-   static int fps = -1, speed = -1, joy = -1, skip = -1, kbd = -1;
+   static int fps = -1, speed = -1, joy = -1, skip = -1, kbd = -1, model = -1;
 
    if (!menu_shown) {
       return;
@@ -1131,12 +1160,43 @@ static void menu_update_checks (void)
       kbd = vk_open;
       menu_icheck(menu, M_KBD, kbd);
    }
+   if (model != (int)CPC.model) { // a snapshot can change it too
+      model = CPC.model;
+      for (int n = 0; n < 3; n++) {
+         menu_icheck(menu, M_464 + n, n == model ? 1 : 0);
+      }
+   }
    if (skip != atari_frameskip) {
       skip = atari_frameskip;
       for (int n = 0; n <= FRAMESKIP_AUTO; n++) {
          menu_icheck(menu, M_SKIP0 + n, n == skip ? 1 : 0);
       }
    }
+}
+
+// switch to another CPC: its ROM, then a reset
+static void atari_set_model (int model)
+{
+   int old = CPC.model;
+
+   if (model == old) {
+      return;
+   }
+   CPC.model = model;
+   if (emulator_patch_ROM()) { // the ROM file is missing, nothing was loaded
+      CPC.model = old;
+      atari_osd("ROM file missing");
+      return;
+   }
+   if ((model == 2) && (CPC.ram_size < 128)) { // the 6128 has 128 KB
+      delete [] pbRAM;
+      CPC.ram_size = 128;
+      pbRAM = new byte [128 * 1024];
+      ga_init_banking();
+   }
+   emulator_command(CAP32_RESET);
+   atari_release_all();
+   atari_osd(model == 0 ? "CPC 464" : model == 1 ? "CPC 664" : "CPC 6128");
 }
 
 static void atari_about (void)
@@ -1186,6 +1246,18 @@ static void menu_do (int item)
       case M_KBD:
          emulator_command(CAP32_KEYBOARD);
          break;
+      case M_464: case M_664: case M_6128:
+         atari_set_model(item - M_464);
+         break;
+      case M_MACHINE: // only reached when there is no submenu
+         if (!menu_submenu) {
+            wait_keys_released();
+            int n = form_alert(0, "[2][Switch the machine?|This resets the CPC.][464|664|6128]");
+            ikbd_resync();
+            atari_release_all();
+            atari_set_model(n - 1);
+         }
+         break;
       case M_SKIP0: case M_SKIP1: case M_SKIP2: case M_SKIP3: case M_SKIPAUTO:
          atari_set_frameskip(item - M_SKIP0);
          break;
@@ -1225,6 +1297,7 @@ static void atari_poll (void)
             menu_build();
             if (menu_bar(menu, MENU_INSTALL) > 0) {
                menu_shown = true;
+               menu_attach_machine();
                atexit(menu_hide);
             }
             SDL_AtariGem_SetMessageHook(gem_message);

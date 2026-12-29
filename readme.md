@@ -28,7 +28,7 @@ These are the keyboard shortcuts:
 |------------|--------------------------------------------|
 | Control+O  | Open disk (.dsk), snapshot (.sna), tape (.cdt/.voc) or .zip |
 | Control+Q  | Quit                                       |
-| F1         | Window / full screen                       |
+| Alt+Return | Window / full screen (also F1)             |
 | F2         | Frameskip: none, 1, 2, 3, auto            |
 | F3         | On-screen CPC keyboard                     |
 | F5         | Reset                                      |
@@ -68,6 +68,9 @@ works without it.
 
 Each file opened (menu, drop, VA_START, command line) is reported to a
 Document History server (DHST cookie), which can send it back with VA_START.
+
+Options / Machine (submenu) switches between CPC 464, 664 and 6128: the ROM is
+loaded and the CPC reset. `model` in `CAP32.CFG` sets the one at start.
 
 ## Port notes
 

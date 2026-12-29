@@ -2,7 +2,7 @@ Caprice32 4.2.0
 ---------------
 Amstrad CPC emulator
 
-Atari port 0.3 by Mia Jaap
+Atari port 0.35 by Mia Jaap
 
 You'll need the four CPC roms and put them in the ROM
 folder: amsdos.rom, cpc464.rom, cpc664.rom, cpc6128.rom.
@@ -24,12 +24,18 @@ Drag a disk, tape or snapshot file (also zipped) onto the
 Caprice32 window or program icon: the CPC is reset and the
 program starts by itself. Any key stops the typing.
 
+Options - Machine switches between the CPC 464, 664 and
+6128. This resets the CPC.
+
 Check out atariuptodate.de for updates to Caprice and
 other Atari programs.
 
 My website: www.mia-jaap.de
 
 Version history:
+0.35 (2026-12-29)
+- choice of CPC 464, 664 or 6128 in the menu
+- Alternate+Return switches to full screen
 0.3 (2026-12-24)
 - on-screen CPC keyboard
 - drag & drop with auto start
