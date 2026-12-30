@@ -44,7 +44,10 @@ still reach the CPC. SHIFT and CTRL latch until the next key. The keyboard is pa
 of the CPC view, sitting below the output.
 
 A loaded tape starts with PLAY pressed, so `RUN"` loads at once. For a .zip the
-first .dsk/.sna/.cdt/.voc in the archive is used. Disk changes are not saved.
+first .dsk/.sna/.cdt/.voc in the archive is used. Disk changes are written back to the
+image (always as an extended DSK) when the drive motor stops, on a disk change
+and on exit, by way of a `.$$$` file. Read-only files and disks out of a .zip
+are write protected in the CPC.
 
 `CAP32.CFG`, section `[video]`: `frameskip=0..3` frames, `4` = auto. Auto skips
 while the emulation falls behind real time, at most 4 frames in a row.
@@ -71,6 +74,15 @@ Document History server (DHST cookie), which can send it back with VA_START.
 
 Options / Machine (submenu) switches between CPC 464, 664 and 6128: the ROM is
 loaded and the CPC reset. `model` in `CAP32.CFG` sets the one at start.
+
+Below the picture (and the keyboard) a status bar shows drive A, drive B and
+the tape, light blue when something is inserted and grey when empty. A click on an icon
+opens the file selector for that drive or the tape; it inserts only, without
+reset or auto start.
+
+File / Open recent lists the last 8 files (`recent.c`, C, needs CF-Lib), kept
+in `CAP32.INF` beside the program. Picking one works like Open: no reset, a
+disk goes into drive A.
 
 ## Port notes
 

@@ -162,6 +162,8 @@
    May 29, 2004 - 18:09 reintroduced tape_eject, tape_insert and tape_insert_voc; added sound support via the native SDL audio routines
 */
 
+#include <unistd.h>
+#include <sys/stat.h>
 #include <zlib.h>
 #include "SDL.h"
 
@@ -1458,6 +1460,8 @@ static void atari_vkbd_mouse (int x, int y, bool down);
 static int atari_frameskip; // 0 = off, 1-3 frames skipped per frame drawn, 4 = auto
 #endif
 
+static int media_drive; // the drive media_load() puts a disk into: 0 = A, 1 = B
+
 char chAppPath[_MAX_PATH + 1];
 char chROMSelected[_MAX_PATH + 1];
 char chROMFile[3][14] = {
@@ -2708,9 +2712,77 @@ int snapshot_save (char *pchFileName)
 
 
 
+/* Changed disks are written back to their image file: when the drive motor
+   stops, and before the disk leaves the drive. */
+
+static char chDskPath[2][_MAX_PATH + 1]; // image of drive A and B, "" = none
+
+int dsk_save (char *pchFileName, t_drive *drive, char chID);
+
+// write the image of a changed drive; 0 = nothing to do or done
+static int dsk_flush (t_drive *drive)
+{
+   int n = (drive == &driveB);
+   char tmp[_MAX_PATH + 5];
+   char *dot;
+
+   if (!drive->altered || !chDskPath[n][0]) {
+      return 0;
+   }
+   // write beside the image first, so a full disk cannot destroy it
+   strcpy(tmp, chDskPath[n]);
+   dot = strrchr(tmp, '.');
+   if (dot && !strpbrk(dot, "/\\")) {
+      *dot = 0;
+   }
+   strcat(tmp, ".$$$");
+   if (dsk_save(tmp, drive, n ? 'B' : 'A')) {
+      remove(tmp);
+   } else {
+      remove(chDskPath[n]); // TOS cannot rename onto an existing file
+      if (!rename(tmp, chDskPath[n])) {
+         drive->altered = 0;
+         return 1;
+      }
+   }
+   drive->altered = 2; // failed: try again after the next write, or on eject
+   return -1;
+}
+
+// remember where the disk came from; a read only file protects the disk
+static void dsk_set_path (t_drive *drive, const char *name)
+{
+   char *path = chDskPath[drive == &driveB];
+
+   path[0] = 0;
+   if (!strchr(name, ':') && (name[0] != '/') && (name[0] != '\\')
+      && getcwd(path, _MAX_PATH)) { // relative: keep it valid
+      strncat(path, "/", _MAX_PATH - strlen(path));
+   }
+   strncat(path, name, _MAX_PATH - strlen(path));
+   // the mode bits too: under MiNT access() lets root write anything
+   struct stat st;
+   drive->write_protected = (access(path, W_OK) != 0)
+      || (!stat(path, &st) && !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)))
+      // the same image in both drives: only one of them may write it
+      || !strcasecmp(path, chDskPath[drive == &driveA]);
+}
+
+// a disk out of a ZIP archive cannot be written back
+static void dsk_from_zip (t_drive *drive)
+{
+   chDskPath[drive == &driveB][0] = 0;
+   drive->write_protected = 1;
+}
+
+
+
 void dsk_eject (t_drive *drive)
 {
    dword track, side;
+
+   dsk_flush(drive);
+   chDskPath[drive == &driveB][0] = 0;
 
    for (track = 0; track < DSK_TRACKMAX; track++) { // loop for all tracks
       for (side = 0; side < DSK_SIDEMAX; side++) { // loop for all sides
@@ -2865,6 +2937,8 @@ exit:
 
    if (iRetCode != 0) { // on error, 'eject' disk from drive
       dsk_eject(drive);
+   } else {
+      dsk_set_path(drive, pchFileName);
    }
    return iRetCode;
 }
@@ -2925,7 +2999,9 @@ int dsk_save (char *pchFileName, t_drive *drive, char chID)
             }
          }
       }
-      fclose(pfileObject);
+      if (fclose(pfileObject)) {
+         return ERR_DSK_WRITE;
+      }
    } else {
       return ERR_DSK_WRITE; // write attempt failed
    }
@@ -4279,8 +4355,12 @@ const char *media_load (char *pchFileName)
    }
 
    if (strcasecmp(extension, ".dsk") == 0) {
-      if (!dsk_load(pchLoad, &driveA, 'A')) {
-         pchWhat = "Disk A";
+      t_drive *drive = media_drive ? &driveB : &driveA;
+      if (!dsk_load(pchLoad, drive, media_drive ? 'B' : 'A')) {
+         if (zip) {
+            dsk_from_zip(drive);
+         }
+         pchWhat = media_drive ? "Disk B" : "Disk A";
       }
    } else if (strcasecmp(extension, ".sna") == 0) {
       if (!snapshot_load(pchLoad)) {
@@ -4520,6 +4600,7 @@ int main (int argc, char **argv)
                   zip_info.dwOffset = *(dword *)(pchPtr + (strlen(pchPtr)+1)); // get the offset into the zip archive
                   if (!zip_extract(path, chFileName, zip_info.dwOffset)) {
                      if (!dsk_load(chFileName, &driveA, 'A')) {
+                        dsk_from_zip(&driveA);
                         strcpy(CPC.drvA_path, path); // if the image loads, copy the infos to the config structure
                         strcpy(CPC.drvA_file, file_name);
                         CPC.drvA_zip = 1;
@@ -4632,7 +4713,9 @@ int main (int argc, char **argv)
             if (n) {
                zip_info.dwOffset = *(dword *)(pchPtr + (strlen(pchPtr)+1)); // get the offset into the zip archive
                if (!zip_extract(CPC.drvA_path, chFileName, zip_info.dwOffset)) {
-                  dsk_load(chFileName, &driveA, 'A');
+                  if (!dsk_load(chFileName, &driveA, 'A')) {
+                     dsk_from_zip(&driveA);
+                  }
                   remove(chFileName);
                }
             }
@@ -4665,7 +4748,9 @@ int main (int argc, char **argv)
             if (n) {
                zip_info.dwOffset = *(dword *)(pchPtr + (strlen(pchPtr)+1)); // get the offset into the zip archive
                if (!zip_extract(CPC.drvB_path, chFileName, zip_info.dwOffset)) {
-                  dsk_load(chFileName, &driveB, 'B');
+                  if (!dsk_load(chFileName, &driveB, 'B')) {
+                     dsk_from_zip(&driveB);
+                  }
                   remove(chFileName);
                }
             }
@@ -4881,7 +4966,11 @@ int main (int argc, char **argv)
             }
             atari_draw_osd();
 #endif
+#ifdef __MINT__
+            if (CPC.scr_fps && !video_yscale()) { // else in the status bar
+#else
             if (CPC.scr_fps) {
+#endif
                char chStr[15];
                sprintf(chStr, "%3dFPS %3d%%", (int)dwFPS, (int)dwFPS * 100 / 50);
                print((dword *)back_surface->pixels + CPC.scr_line_offs, chStr, true); // display the frames per second counter

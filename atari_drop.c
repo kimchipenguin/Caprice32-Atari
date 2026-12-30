@@ -286,6 +286,18 @@ static void dhst_add (const char *file)
    appl_write((short)server, 16, msg);
 }
 
+// a file was opened: into File / Open recent, and tell the DHST server
+static void atari_remember (const char *file)
+{
+   if (atari_gem_driver()) {
+      char path[_MAX_PATH + 1];
+      absolute_path(file, path, sizeof(path));
+      recent_add(path);
+      atari_recent_save();
+   }
+   dhst_add(file);
+}
+
 /* --- opening ------------------------------------------------------------ */
 
 // insert a file and start it
@@ -302,7 +314,7 @@ static void atari_start_file (char *name)
       atari_osd("Cannot load this file");
       return;
    }
-   dhst_add(name);
+   atari_remember(name);
    if (!strcmp(what, "Disk A")) {
       disk_command(cmd);
       atari_auto_type(cmd);

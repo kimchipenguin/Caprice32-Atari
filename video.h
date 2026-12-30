@@ -18,6 +18,8 @@
 
 #include "SDL.h"
 
+#define VIDEO_STATUS_H 14 // CPC lines of the status bar (Atari port)
+
 typedef struct 
 {
 	/* the user-displayed name of this plugin */

@@ -247,6 +247,7 @@ inline void cmd_write(void)
    if (sector) { // sector found
       int sector_size;
 
+      active_drive->altered = 1; // also if the transfer never reaches EOT
       sector->flags[0] = 0; // clear ST1 for this sector
       if (FDC.command[CMD_CODE] == 0x45) { // write data command?
          sector->flags[1] = 0; // clear ST2
@@ -539,9 +540,11 @@ void fdc_write_data(byte val)
                   dword sector_size, track_size;
                   byte *pbPtr, *pbDataPtr;
 
-                  if (active_track->sectors != 0) { // track is formatted?
+                  if (active_track->data) { // track is formatted?
                      free(active_track->data); // dealloc memory for old track data
                   }
+                  active_track->data = NULL;
+                  active_track->size = 0;
                   sector_size = 128 << FDC.command[CMD_C]; // determine number of bytes from N value
                   if (((sector_size + 62 + FDC.command[CMD_R]) * FDC.command[CMD_H]) > CPC.max_tracksize) { // track size exceeds maximum?
                      active_track->sectors = 0; // 'unformat' track
@@ -549,7 +552,8 @@ void fdc_write_data(byte val)
                   else {
                      int sector;
 
-                     track_size = sector_size * FDC.command[CMD_H];
+                     // a DSK file stores tracks in units of 256 bytes
+                     track_size = (sector_size * FDC.command[CMD_H] + 0xff) & ~0xff;
                      active_track->sectors = FDC.command[CMD_H];
                      active_track->data = (byte *)malloc(track_size); // attempt to allocate the required memory
                      pbDataPtr = active_track->data;
@@ -558,10 +562,15 @@ void fdc_write_data(byte val)
                         memcpy(active_track->sector[sector].CHRN, pbPtr, 4); // copy CHRN
                         memset(active_track->sector[sector].flags, 0, 2); // clear ST1 & ST2
                         active_track->sector[sector].data = pbDataPtr; // store pointer to sector data
+                        active_track->sector[sector].size = sector_size;
                         pbDataPtr += sector_size;
                         pbPtr += 4;
                      }
                      memset(active_track->data, FDC.command[CMD_N], track_size); // fill track data with specified byte value
+                     active_track->size = track_size;
+                     if (active_drive->current_track >= active_drive->tracks) {
+                        active_drive->tracks = active_drive->current_track + 1;
+                     }
                   }
                   pbPtr = pbGPBuffer + ((FDC.command[CMD_H]-1) * 4); // pointer to the last CHRN passed to writeID
                   memcpy(&FDC.result[RES_C], pbPtr, 4); // copy sector's CHRN to result buffer

@@ -413,7 +413,7 @@ static void atari_draw_osd (void)
       if ((int)(SDL_GetTicks() - atari_osd_until) >= 0) {
          atari_osd_text[0] = 0;
       } else {
-         print((dword *)back_surface->pixels + CPC.scr_line_offs * (CPC.scr_fps ? 12 : 1),
+         print((dword *)back_surface->pixels + CPC.scr_line_offs * (CPC.scr_fps && !video_yscale() ? 12 : 1),
             atari_osd_text, true);
       }
    }
@@ -422,10 +422,29 @@ static void atari_draw_osd (void)
 // after a frame: decide whether the next one is drawn
 static void atari_auto_frame (void);
 
+// write changed disks once the motor has stopped
+static void atari_save_disks (void)
+{
+   t_drive *drive[2] = { &driveA, &driveB };
+
+   for (int n = 0; n < 2; n++) {
+      if (drive[n]->altered == 1) {
+         int r = dsk_flush(drive[n]);
+         if (r) {
+            atari_osd(r < 0 ? (n ? "Cannot save disk B" : "Cannot save disk A")
+               : (n ? "Disk B saved" : "Disk A saved"));
+         }
+      }
+   }
+}
+
 static void atari_frame_done (void)
 {
    dword now = SDL_GetTicks();
 
+   if (!FDC.motor) {
+      atari_save_disks();
+   }
    atari_vkbd_frame();
    atari_auto_frame();
    atari_frame_ideal += dwTicksOffset; // 20 ms at normal speed
@@ -470,8 +489,11 @@ static void atari_set_frameskip (int n)
 #include <gem.h>
 #include <support.h>
 #include <signal.h>
+extern "C" {
+#include "recent.h" // the list behind File / Open recent
+}
 
-#define ATARI_VERSION "0.35"
+#define ATARI_VERSION "0.36"
 
 static int atari_aes_state = -1;  // -1 = not checked, 0 = absent, 1 = present
 
@@ -846,7 +868,7 @@ static void atari_fit_window (int height)
 static void atari_video_reset (void)
 {
    if (CPC.scr_window && atari_gem_driver()) {
-      if (video_extra) {
+      if (video_extra > VIDEO_STATUS_H) {
          atari_fit_window((CPC_VISIBLE_SCR_HEIGHT + video_extra) * video_yscale());
       }
       audio_pause();
@@ -865,6 +887,28 @@ static void atari_video_reset (void)
 static char atari_last_dir[_MAX_PATH + 1];  // DOS form, without a backslash at the end
 
 static void dhst_add (const char *file); // atari_drop.c
+
+static void atari_remember (const char *file); // atari_drop.c
+
+static const char *atari_open_title = "Load disk, snapshot or tape";
+
+// insert a disk or tape, or load a snapshot, and say so; false if it failed
+static bool atari_insert (char *full)
+{
+   const char *name = strrchr(full, '\\');
+   const char *what = media_load(full);
+   char msg[40];
+
+   name = name ? name + 1 : full;
+   if (what) {
+      atari_remember(full);
+      snprintf(msg, sizeof(msg), "%s: %.24s", what, name);
+   } else {
+      snprintf(msg, sizeof(msg), "Cannot load %.24s", name);
+   }
+   atari_osd(msg);
+   return what != NULL;
+}
 
 static void atari_open_file (void)
 {
@@ -906,7 +950,7 @@ static void atari_open_file (void)
    wind_update(BEG_UPDATE);
    graf_mouse(ARROW, NULL);
    if (gl_ap_version >= 0x0130) { // fsel_exinput arrived with AES 1.3
-      ok = fsel_exinput(path, name, &button, "Load disk, snapshot or tape");
+      ok = fsel_exinput(path, name, &button, atari_open_title);
    } else {
       ok = fsel_input(path, name, &button);
    }
@@ -923,6 +967,7 @@ static void atari_open_file (void)
    }
    if (was_fullscreen) {
       atari_toggle_fullscreen();
+      st_clear_at = SDL_GetTicks() + 500;
    }
    // keys were released while the AES had the keyboard
    while (SDL_PollEvent(&event));
@@ -939,15 +984,22 @@ static void atari_open_file (void)
    strncpy(atari_last_dir, path, sizeof(atari_last_dir) - 1);
    snprintf(full, sizeof(full), "%s\\%s", path, name);
 
-   char msg[40];
-   const char *what = media_load(full);
-   if (what) {
-      dhst_add(full);
-      snprintf(msg, sizeof(msg), "%s: %.24s", what, name);
-   } else {
-      snprintf(msg, sizeof(msg), "Cannot load %.24s", name);
-   }
-   atari_osd(msg);
+   atari_insert(full);
+}
+
+// an icon of the status bar was clicked: 0 = drive A, 1 = drive B, 2 = tape
+static void atari_open_icon (int icon)
+{
+   static const char *titles[] = {
+      "Insert a disk into drive A", "Insert a disk into drive B", "Insert a tape"
+   };
+   const char *usual = atari_open_title;
+
+   atari_open_title = titles[icon];
+   media_drive = (icon == 1);
+   atari_open_file();
+   media_drive = 0;
+   atari_open_title = usual;
 }
 
 /* --- menu bar ---------------------------------------------------------- */
@@ -955,7 +1007,7 @@ static void atari_open_file (void)
 enum {
    M_ROOT, M_BAR, M_ACTIVE, M_T_DESK, M_T_FILE, M_T_OPT, M_SCREEN,
    M_DESKBOX, M_ABOUT, M_DESKSEP, M_ACC1, M_ACC2, M_ACC3, M_ACC4, M_ACC5, M_ACC6,
-   M_FILEBOX, M_OPEN, M_FILESEP1, M_TAPE, M_FILESEP2, M_RESET, M_FILESEP3, M_QUIT,
+   M_FILEBOX, M_OPEN, M_RECENT, M_FILESEP1, M_TAPE, M_FILESEP2, M_RESET, M_FILESEP3, M_QUIT,
    M_OPTBOX, M_FULLSCREEN, M_OPTSEP1, M_FPS, M_SPEED, M_JOY, M_KBD, M_MSEP, M_MACHINE,
    M_OPTSEP2,
    M_SKIP0, M_SKIP1, M_SKIP2, M_SKIP3, M_SKIPAUTO,
@@ -982,6 +1034,7 @@ static char s_t_opt[] = " Options ";
 static char s_about[DESK_W + 1], s_desksep[DESK_W + 1], s_acc[6][DESK_W + 1];
 static char s_open[FILE_W + 1], s_tape[FILE_W + 1], s_reset[FILE_W + 1], s_quit[FILE_W + 1];
 static char s_filesep[FILE_W + 1];
+static char s_recent[FILE_W + 1];
 static char s_fullscreen[OPT_W + 1], s_fps[OPT_W + 1], s_speed[OPT_W + 1], s_joy[OPT_W + 1],
    s_kbd[OPT_W + 1];
 static char s_skip[5][OPT_W + 1], s_optsep[OPT_W + 1];
@@ -1053,14 +1106,15 @@ static void menu_build (void)
       menu_item(M_ACC1 + i, i < 5 ? M_ACC1 + i + 1 : M_DESKBOX, s_acc[i], DESK_W, 2 + i, name, "");
    }
 
-   menu_obj(M_FILEBOX, M_OPTBOX, M_OPEN, M_QUIT, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + file_x, 0, FILE_W, 7);
-   menu_item(M_OPEN, M_FILESEP1, s_open, FILE_W, 0, "Open...", "^O");
-   menu_separator(M_FILESEP1, M_TAPE, s_filesep, FILE_W, 1);
-   menu_item(M_TAPE, M_FILESEP2, s_tape, FILE_W, 2, "Tape play/stop", "^F3");
-   menu_separator(M_FILESEP2, M_RESET, s_filesep, FILE_W, 3);
-   menu_item(M_RESET, M_FILESEP3, s_reset, FILE_W, 4, "Reset...", "F5");
-   menu_separator(M_FILESEP3, M_QUIT, s_filesep, FILE_W, 5);
-   menu_item(M_QUIT, M_FILEBOX, s_quit, FILE_W, 6, "Quit", "^Q");
+   menu_obj(M_FILEBOX, M_OPTBOX, M_OPEN, M_QUIT, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + file_x, 0, FILE_W, 8);
+   menu_item(M_OPEN, M_RECENT, s_open, FILE_W, 0, "Open...", "^O");
+   menu_item(M_RECENT, M_FILESEP1, s_recent, FILE_W, 1, "Open recent", "");
+   menu_separator(M_FILESEP1, M_TAPE, s_filesep, FILE_W, 2);
+   menu_item(M_TAPE, M_FILESEP2, s_tape, FILE_W, 3, "Tape play/stop", "^F3");
+   menu_separator(M_FILESEP2, M_RESET, s_filesep, FILE_W, 4);
+   menu_item(M_RESET, M_FILESEP3, s_reset, FILE_W, 5, "Reset...", "F5");
+   menu_separator(M_FILESEP3, M_QUIT, s_filesep, FILE_W, 6);
+   menu_item(M_QUIT, M_FILEBOX, s_quit, FILE_W, 7, "Quit", "^Q");
 
    menu_obj(M_OPTBOX, M_MACHBOX, M_FULLSCREEN, M_SKIPAUTO, G_BOX, OS_NORMAL, 0x00FF1100L, 2 + opt_x, 0, OPT_W, 14);
    menu_item(M_FULLSCREEN, M_OPTSEP1, s_fullscreen, OPT_W, 0, "Full screen", "\007Return");
@@ -1120,6 +1174,59 @@ static void menu_hide (void)
    }
 }
 
+static short recent_msg[8];   // a choice from the list, still to be acted on
+static bool recent_pending;
+
+static void atari_recent_file (char *path)
+{
+   snprintf(path, _MAX_PATH + 1, "%s/CAP32.INF", chAppPath);
+}
+
+static void atari_recent_load (void)
+{
+   char path[_MAX_PATH + 1], line[_MAX_PATH + 80];
+   FILE *f;
+
+   recent_init(8);
+   atari_recent_file(path);
+   if ((f = fopen(path, "r")) != NULL) {
+      while (fgets(line, sizeof(line), f)) {
+         line[strcspn(line, "\r\n")] = 0;
+         recent_parse(line, "REC");
+      }
+      fclose(f);
+   }
+}
+
+static void atari_recent_save (void)
+{
+   char path[_MAX_PATH + 1];
+   FILE *f;
+
+   atari_recent_file(path);
+   if ((f = fopen(path, "w")) != NULL) {
+      recent_write(f, "REC");
+      fclose(f);
+   }
+}
+
+static void atari_recent_open (void)
+{
+   const char *pick = recent_pick(recent_msg); // NULL also after "Clear List"
+
+   if (pick) {
+      char path[_MAX_PATH + 1];
+      strncpy(path, pick, _MAX_PATH);
+      path[_MAX_PATH] = 0;
+      if (!atari_insert(path)) {
+         recent_remove(path); // gone or damaged
+      }
+   }
+   atari_recent_save();
+   ikbd_resync();
+   atari_release_all();
+}
+
 // called by SDL's GEM driver for every AES message, from inside its event
 // pump: a menu choice is only noted here and carried out in atari_poll
 static int drop_message (const short *msg);
@@ -1128,6 +1235,11 @@ static int gem_message (const short *message)
 {
    if (message[0] != MN_SELECTED) {
       return drop_message(message);
+   } else if (recent_mine(message)) {
+      memcpy(recent_msg, message, sizeof(recent_msg));
+      recent_pending = true;
+      menu_tnormal(menu, message[3], 1);
+      return 1;
    } else {
       menu_pick = message[4];
       menu_tnormal(menu, message[3], 1);
@@ -1293,11 +1405,13 @@ static void atari_poll (void)
          if (_AESversion >= 0x400) {
             shel_write(SWM_NEWMSG, NM_APTERM, 0, NULL, NULL);
          }
+         atari_recent_load();
          if (SDL_AtariGem_SetMessageHook) {
             menu_build();
             if (menu_bar(menu, MENU_INSTALL) > 0) {
                menu_shown = true;
                menu_attach_machine();
+               recent_attach(menu, M_RECENT);
                atexit(menu_hide);
             }
             SDL_AtariGem_SetMessageHook(gem_message);
@@ -1309,6 +1423,10 @@ static void atari_poll (void)
       }
    }
    atari_drop_poll(state);
+   if ((item = st_pick) >= 0) {
+      st_pick = -1;
+      atari_open_icon(item);
+   }
    if (!state) {
       return;
    }
@@ -1319,5 +1437,9 @@ static void atari_poll (void)
    if ((item = menu_pick) != 0) {
       menu_pick = 0;
       menu_do(item);
+   }
+   if (recent_pending) {
+      recent_pending = false;
+      atari_recent_open();
    }
 }

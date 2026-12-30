@@ -2,7 +2,7 @@ Caprice32 4.2.0
 ---------------
 Amstrad CPC emulator
 
-Atari port 0.35 by Mia Jaap
+Atari port 0.36 by Mia Jaap
 
 You'll need the four CPC roms and put them in the ROM
 folder: amsdos.rom, cpc464.rom, cpc664.rom, cpc6128.rom.
@@ -27,12 +27,30 @@ program starts by itself. Any key stops the typing.
 Options - Machine switches between the CPC 464, 664 and
 6128. This resets the CPC.
 
+Whatever the CPC writes to a disk is saved into the disk
+file, a moment after the drive stops. Keep a copy of disks
+you want to stay as they are, or make the file read only.
+Disks inside a ZIP file are write protected.
+
+The status bar at the bottom shows drive A, drive B and the
+tape: light blue if something is inserted, grey if not.
+Click an icon to insert a disk or tape. In full screen, move
+the mouse to see the pointer.
+
+File - Open recent lists the last 8 files you opened. The
+list is kept in CAP32.INF beside the program.
+
 Check out atariuptodate.de for updates to Caprice and
 other Atari programs.
 
 My website: www.mia-jaap.de
 
 Version history:
+0.36 (2026-12-30)
+- changes to disks are saved
+- status bar for drive A, B and tape; click to insert
+- speed display moved into the status bar
+- File - Open recent
 0.35 (2026-12-29)
 - choice of CPC 464, 664 or 6128 in the menu
 - Alternate+Return switches to full screen

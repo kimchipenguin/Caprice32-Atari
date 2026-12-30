@@ -35,7 +35,7 @@ CXXFLAGS = -O2 -fomit-frame-pointer -fpermissive -w \
 
 # font.c, rom_mods.c, atari.c and atari_vkbd.c are included by cap32.cpp
 SRCS = cap32.cpp crtc.c fdc.c psg.c tape.c video.cpp z80.c
-objs = $(patsubst %,build/$(1)/%.o,$(basename $(SRCS))) build/$(1)/atari_ikbd.o
+objs = $(patsubst %,build/$(1)/%.o,$(basename $(SRCS))) build/$(1)/atari_ikbd.o build/$(1)/recent.o
 
 DIST = dist
 
@@ -57,7 +57,12 @@ build/$(1)/%.o: %.S
 	@mkdir -p build/$(1)
 	$$(CC) $$(CPU_$(1)) -c $$< -o $$@
 
-build/$(1)/cap32.o: font.c rom_mods.c atari.c atari_vkbd.c atari_drop.c
+build/$(1)/cap32.o: font.c rom_mods.c atari.c atari_vkbd.c atari_drop.c recent.h
+
+# C, not C++: CF-Lib's header
+build/$(1)/recent.o: recent.c recent.h
+	@mkdir -p build/$(1)
+	$$(CC) $$(CPU_$(1)) -O2 -fomit-frame-pointer -c $$< -o $$@
 endef
 $(eval $(call target,020))
 $(eval $(call target,v4e))

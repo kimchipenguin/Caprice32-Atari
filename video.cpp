@@ -128,9 +128,10 @@ void compute_rects(SDL_Rect* src, SDL_Rect* dst)
    line goes to every yscale-th line of the screen, or to all of them if
    fill is set. */
 #ifdef __MINT__
-/* CPC lines kept free below the picture, for the on-screen keyboard; set
-   before the video mode. Only the plugins using flip_changed() do that. */
-int video_extra;
+/* CPC lines kept free below the picture, for the on-screen keyboard and the
+   status bar; set before the video mode. Only the plugins using
+   flip_changed() do that. */
+int video_extra = VIDEO_STATUS_H;
 #define EXTRA_LINES video_extra
 
 /* screen lines per CPC line, 0 if the style cannot make room */

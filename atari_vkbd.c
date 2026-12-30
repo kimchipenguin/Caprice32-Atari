@@ -104,6 +104,12 @@ static SDL_Surface *vk_screen;   // while painting
 static int vk_px, vk_py;         // the panel on the screen
 static int vk_zx, vk_zy;         // screen pixels per panel pixel
 
+static bool st_dirty = true;     // paint the status bar again
+static int st_down = -1;         // icon the mouse button went down on
+static int st_pick = -1;         // icon clicked, still to be acted on
+static Uint32 st_pointer_until;  // full screen: pointer visible until then
+static Uint32 st_clear_at;       // full screen: wipe the border then, 0 = no
+
 static void vk_place (void)
 {
    int x = 2, y = 3;
@@ -135,8 +141,8 @@ static void vk_locate (void)
    vk_zy = video_yscale();
    vk_px = (vk_screen->w - VK_W * vk_zx) / 2;
    vk_py = video_top() + CPC_VISIBLE_SCR_HEIGHT * vk_zy;
-   if (vk_py > vk_screen->h - VK_H * vk_zy) {
-      vk_py = vk_screen->h - VK_H * vk_zy;
+   if (vk_py > vk_screen->h - (VK_H + VIDEO_STATUS_H) * vk_zy) {
+      vk_py = vk_screen->h - (VK_H + VIDEO_STATUS_H) * vk_zy;
    }
 }
 
@@ -219,16 +225,145 @@ static void vk_paint (void)
 // In full screen SDL draws the mouse pointer into the picture itself, and
 // copying the CPC lines to the screen wipes it: take it off before and put
 // it back after each update.
+static bool st_pointer_wanted (void)
+{
+   return CPC.scr_window || vk_open || ((int)(st_pointer_until - SDL_GetTicks()) > 0);
+}
+
 static void atari_vkbd_pointer (bool show)
 {
-   if (vk_open && !CPC.scr_window) {
+   if (!CPC.scr_window && st_pointer_wanted()) {
       SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
    }
+}
+
+/* --- status bar -------------------------------------------------------- */
+
+// 3" disk and cassette, one word per line, leftmost pixel in the top bit
+static const unsigned short st_disk[12] = {
+   0xfff, 0xc03, 0xc03, 0xfff, 0xf9f, 0xf0f, 0xf0f, 0xf9f, 0xfff, 0xdfb, 0xdfb, 0xfff
+};
+static const unsigned st_tape[12] = {
+   0x3ffff, 0x20001, 0x2fffd, 0x2ffff, 0x2cff3, 0x2cff3,
+   0x2fffd, 0x20001, 0x20001, 0x23ff1, 0x24009, 0x3ffff
+};
+
+static void st_letter (int x, char c, Uint32 colour)
+{
+   for (int row = 0; row < FNT_CHAR_HEIGHT; row++) {
+      vk_bits(x, 3 + row, bFont[c - FNT_MIN_CHAR + row * FNT_CHARS], 8, colour);
+   }
+}
+
+// the screen line the status bar starts on; after vk_locate()
+static int st_top (void)
+{
+   int y = video_top() + CPC_VISIBLE_SCR_HEIGHT * vk_zy + (vk_open ? VK_H * vk_zy : 0);
+
+   if (y > vk_screen->h - VIDEO_STATUS_H * vk_zy) {
+      y = vk_screen->h - VIDEO_STATUS_H * vk_zy;
+   }
+   return y;
+}
+
+// the icon at a screen position, -1 if none
+static int st_icon_at (int x, int y)
+{
+   if (!video_yscale() || !SDL_GetVideoSurface()) {
+      return -1;
+   }
+   vk_locate();
+   y -= st_top();
+   if ((x < vk_px) || (y < 0) || (y >= VIDEO_STATUS_H * vk_zy)) {
+      return -1;
+   }
+   x = (x - vk_px) / vk_zx;
+   if ((x >= 4) && (x < 32)) return 0;
+   if ((x >= 38) && (x < 66)) return 1;
+   if ((x >= 71) && (x < 96)) return 2;
+   return -1;
+}
+
+// the pointer is needed to click: always visible in a window, in full
+// screen for a few seconds after the mouse has moved
+static void st_pointer (void)
+{
+   static int mx = -1, my = -1;
+   int x, y;
+
+   SDL_GetMouseState(&x, &y);
+   if ((x != mx) || (y != my)) {
+      if (mx >= 0) {
+         st_pointer_until = SDL_GetTicks() + 3000;
+      }
+      mx = x;
+      my = y;
+   }
+   int want = st_pointer_wanted() ? SDL_ENABLE : SDL_DISABLE;
+   if (SDL_ShowCursor(SDL_QUERY) != want) {
+      SDL_ShowCursor(want);
+   }
+}
+
+// below the picture and the keyboard; painted when something was changed
+static void atari_status_draw (void)
+{
+   static int shown = -1, shown_fps = -1;
+   int fps = CPC.scr_fps ? (int)dwFPS : -1; // F10
+   int state = (driveA.tracks ? 1 : 0) | (driveB.tracks ? 2 : 0) | (pbTapeImage ? 4 : 0);
+
+   if ((!st_dirty && (state == shown) && (fps == shown_fps)) || !video_yscale()) {
+      return;
+   }
+   vk_locate();
+   vk_py = st_top();
+
+   Uint32 blue = vk_colour(128, 192, 255);
+   Uint32 grey = vk_colour(128, 128, 128);
+
+   atari_vkbd_pointer(false);
+   vk_fill(0, 0, VK_W, VIDEO_STATUS_H, vk_colour(0, 0, 0));
+   for (int n = 0; n < 2; n++) { // drive A and B
+      Uint32 colour = (state & (1 << n)) ? blue : grey;
+      for (int row = 0; row < 12; row++) {
+         vk_bits(6 + n * 34, 1 + row, st_disk[row], 12, colour);
+      }
+      st_letter(20 + n * 34, 'A' + n, colour);
+   }
+   for (int row = 0; row < 12; row++) {
+      vk_bits(74, 1 + row, st_tape[row], 18, (state & 4) ? blue : grey);
+   }
+   if (fps >= 0) { // the speed, at the right end
+      char text[20];
+      snprintf(text, sizeof(text), "%dFPS %d%%", fps, fps * 100 / 50);
+      int x = VK_W - 6 - 8 * (int)strlen(text);
+      for (const char *s = text; *s; s++, x += 8) {
+         st_letter(x, *s, vk_colour(255, 255, 255));
+      }
+   }
+   SDL_UpdateRect(vk_screen, vk_px, vk_py, VK_W * vk_zx, VIDEO_STATUS_H * vk_zy);
+   atari_vkbd_pointer(true);
+   shown = state;
+   shown_fps = fps;
+   st_dirty = false;
 }
 
 // after a picture: paint the panel if it has changed
 static void atari_vkbd_draw (void)
 {
+   // the AES may still draw after we are back in full screen from a dialog
+   if (st_clear_at && ((int)(SDL_GetTicks() - st_clear_at) >= 0)) {
+      SDL_Surface *screen = SDL_GetVideoSurface();
+      st_clear_at = 0;
+      if (!CPC.scr_window) {
+         SDL_FillRect(screen, NULL, SDL_MapRGB(screen->format, 0, 0, 0));
+         SDL_UpdateRect(screen, 0, 0, 0, 0);
+         crtc_invalidate(0, CPC_VISIBLE_SCR_HEIGHT);
+         vk_dirty = st_dirty = true;
+      }
+   }
+   st_pointer();
+   atari_status_draw();
    if (!vk_open || !vk_dirty) {
       return;
    }
@@ -317,6 +452,7 @@ static void atari_vkbd_release_all (void)
    vk_mouse = false;
    memset(vk_swallow, 0, sizeof(vk_swallow));
    vk_dirty = true;
+   st_dirty = true;
    atari_restore_modifiers();
 }
 
@@ -324,6 +460,7 @@ static void atari_vkbd_release_all (void)
 static void atari_vkbd_redraw (void)
 {
    vk_dirty = true;
+   st_dirty = true;
    if (vk_open) {
       SDL_ShowCursor(SDL_ENABLE);
    }
@@ -342,7 +479,7 @@ static void atari_vkbd_toggle (void)
    if (vk_open) {
       vk_place();
    }
-   video_extra = vk_open ? VK_H : 0;
+   video_extra = VIDEO_STATUS_H + (vk_open ? VK_H : 0);
    atari_video_reset(); // make room, or give it back
    if (vk_open) {
       SDL_ShowCursor(SDL_ENABLE);
@@ -424,9 +561,16 @@ static bool atari_vkbd_key (int sc, bool down)
 static void atari_vkbd_mouse (int x, int y, bool down)
 {
    if (!down) {
+      if ((st_down >= 0) && (st_icon_at(x, y) == st_down)) {
+         st_pick = st_down;
+      }
+      st_down = -1;
       if (vk_mouse) {
          vk_let_key_go();
       }
+      return;
+   }
+   if ((st_down = st_icon_at(x, y)) >= 0) {
       return;
    }
    if (!vk_open || !SDL_GetVideoSurface()) {
